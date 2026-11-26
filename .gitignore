@@ -2,3 +2,7 @@ node_modules
 uploads
 data
 .env
+
+# Flutter / Dart build artifacts
+.dart_tool/
+build/
