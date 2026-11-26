@@ -1,0 +1,2 @@
+C:/Users/LENOVO/martistore/build/.cxx/release/556p6v37/arm64-v8a/CMakeFiles/edit_cache.dir
+C:/Users/LENOVO/martistore/build/.cxx/release/556p6v37/arm64-v8a/CMakeFiles/rebuild_cache.dir
