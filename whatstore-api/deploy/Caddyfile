@@ -1,0 +1,19 @@
+# HTTPS automatique (Let's Encrypt). Les deux noms pointent vers la même API :
+#  - API_DOMAIN (ex. api.whatstore.store) : utilisé par l'application
+#  - APP_DOMAIN (ex. whatstore.store)     : liens partagés /s /p /q et fichiers .well-known (liens profonds)
+{$API_DOMAIN}, {$APP_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 30MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	reverse_proxy api:3000 {
+		health_uri /health
+		health_interval 15s
+	}
+}

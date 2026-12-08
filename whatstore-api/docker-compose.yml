@@ -1,21 +1,47 @@
+# Production sur un VPS : API + PostgreSQL + Caddy (HTTPS automatique). Voir docs/DEPLOY.md
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: whatstore
-      POSTGRES_PASSWORD: whatstore
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Définis DB_PASSWORD dans .env}
       POSTGRES_DB: whatstore
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whatstore -d whatstore"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   api:
     build: .
-    depends_on: [db]
-    ports: ["3000:3000"]
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    env_file: .env
     environment:
-      DATABASE_URL: postgres://whatstore:whatstore@db:5432/whatstore
-      JWT_SECRET: change-me-long-random-string
-      PUBLIC_URL: http://localhost:3000
-      ALLOW_MOCK_PAYMENTS: "true"   # retire en production réelle
+      DATABASE_URL: postgres://whatstore:${DB_PASSWORD}@db:5432/whatstore
+      NODE_ENV: production
+      PORT: "3000"
     volumes: [uploads:/app/uploads]
+    expose: ["3000"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80", "443:443"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Définis APP_DOMAIN dans .env}
+      API_DOMAIN: ${API_DOMAIN:?Définis API_DOMAIN dans .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   pgdata:
   uploads:
+  caddy_data:
+  caddy_config:

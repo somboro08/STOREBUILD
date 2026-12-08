@@ -7,7 +7,7 @@ API Node.js (Express) + PostgreSQL pour l'application Flutter Whatstore. Contrat
 npm install
 cp .env.example .env      # puis lis les commentaires
 npm run dev               # http://localhost:3000 — base PGlite (Postgres embarqué) dans ./data
-npm test                  # 6 tests d'intégration (parcours complet)
+npm test                  # 14 tests d'intégration (parcours complet)
 ```
 Dans l'app Flutter : `lib/brand.dart` -> `apiBaseUrl = 'http://<ip-de-ta-machine>:3000'` (et `demoData = false`).
 En dev, `OTP_FIXED=123456` : le code SMS est toujours 123456.
@@ -50,3 +50,8 @@ docker compose up --build            # API + PostgreSQL
 
 ## Phase 2 / 3 (magasin physique)
 Équipe et rôles (`channel_members`), caisse (`sales`), achats avec coût réel (`purchases`), réservations avec expiration, alertes de retour en stock, demande non satisfaite, registre partagé par code-barres (`GET /registry/:barcode`). Tout est couvert par `test/api.test.js`.
+
+## Paiements, caisse marchande et déploiement
+- Paiement en ligne facultatif par boutique, caisse (en attente / disponible), retraits, remboursements, idempotence, grand livre : voir `docs/PAYMENTS.md`.
+- Mise en ligne sur un VPS (Docker, PostgreSQL, HTTPS automatique, sauvegardes) : voir `docs/DEPLOY.md`.
+- Tests : `npm test` (14 tests, dont 8 dédiés aux paiements).
