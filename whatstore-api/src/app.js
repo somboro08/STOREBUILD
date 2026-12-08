@@ -11,7 +11,7 @@ import { checkCode, publicUser, requestCode, requireAuth, verify } from './auth.
 import { config } from './config.js';
 import { db } from './db.js';
 import { applyOp } from './ops.js';
-import { chargePayment, refundByReference } from './payments.js';
+import { paymentsRouter } from './payments/routes.js';
 import { catalogItemJson } from './serializers.js';
 import { buildChannels, buildSnapshot, findItem } from './snapshot.js';
 import { HttpError, normalizePhone } from './util.js';
@@ -78,35 +78,8 @@ export function createApp() {
     res.json({ url: `${config.publicUrl}/uploads/${req.file.filename}` });
   });
 
-  // ---- Paiements
-  app.post('/payments', requireAuth, limiter(30), asyncH(async (req, res) => {
-    const b = req.body || {};
-    res.json(await chargePayment(db, req.user.id, { provider: b.provider, phone: b.phone, amount: Number(b.amount), reference: b.reference }));
-  }));
-  app.post('/payments/refund', requireAuth, limiter(30), asyncH(async (req, res) => {
-    const ref = String(req.body?.reference || '');
-    const p = (await db.query('SELECT * FROM payments WHERE reference=$1', [ref])).rows[0];
-    if (!p) throw new HttpError(404, 'Paiement introuvable');
-    const order = (await db.query('SELECT * FROM orders WHERE ref=$1', [ref])).rows[0];
-    const seller = order
-      ? (await db.query('SELECT 1 FROM order_lines l JOIN channels c ON c.id=l.channel_id WHERE l.order_ref=$1 AND c.owner_id=$2 LIMIT 1', [ref, req.user.id])).rows.length > 0
-      : false;
-    if (order && order.status === 3) throw new HttpError(409, 'Commande déjà livrée');
-    if (p.user_id !== req.user.id && !seller) throw new HttpError(403, 'Remboursement non autorisé');
-    const r = await refundByReference(db, ref);
-    res.json({ ok: !!r.ok, message: r.message });
-  }));
-  // Confirmation asynchrone envoyée par le prestataire (signature HMAC-SHA256 du corps brut dans x-signature).
-  app.post('/webhooks/payments', asyncH(async (req, res) => {
-    if (!config.webhookSecret) throw new HttpError(501, 'Webhook non configuré');
-    const sig = crypto.createHmac('sha256', config.webhookSecret).update(req.rawBody || '').digest('hex');
-    const got = String(req.headers['x-signature'] || '');
-    if (got.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(sig))) throw new HttpError(401, 'Signature invalide');
-    const { reference, status } = req.body || {};
-    if (!['succeeded', 'failed'].includes(status)) throw new HttpError(400, 'Statut invalide');
-    await db.query("UPDATE payments SET status=$2 WHERE reference=$1 AND status='pending'", [String(reference), status]);
-    res.json({ ok: true });
-  }));
+  // ---- Paiements (idempotents, grand livre, caisse marchande) : voir src/payments/
+  app.use('/v1', paymentsRouter());
 
   // ---- Synchronisation
   app.post('/sync/ops', requireAuth, limiter(300), asyncH(async (req, res) => {
@@ -190,7 +163,7 @@ export function createApp() {
   app.use((req, res) => res.status(404).json({ message: 'Route introuvable' }));
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+    if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...(err.code ? { code: err.code } : {}), ...(err.extra || {}) });
     if (err instanceof multer.MulterError) return res.status(400).json({ message: err.message });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'JSON invalide' });
     console.error(err);

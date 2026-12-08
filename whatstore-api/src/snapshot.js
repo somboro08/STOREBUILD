@@ -1,5 +1,6 @@
 import { db, tx } from './db.js';
 import { expireReservations } from './ops.js';
+import { merchantSummary } from './payments/merchants.js';
 import { addressJson, catalogItemJson, channelJson, demandJson, groupJson, memberJson, movementJson, purchaseJson, reservationJson, saleJson, noticeJson, orderJson, payoutJson, postJson, reportJson, reviewJson } from './serializers.js';
 
 /** Boutiques (avec publications) vues par `user` ; onlyId limite à une boutique. */
@@ -10,7 +11,8 @@ export async function buildChannels(user, onlyId = null) {
     await db.query(
       `SELECT c.*, (SELECT count(*)::int FROM follows f WHERE f.channel_id=c.id) AS followers,
               EXISTS (SELECT 1 FROM follows f WHERE f.channel_id=c.id AND f.user_id=$1) AS followed,
-              (SELECT cm.role FROM channel_members cm WHERE cm.channel_id=c.id AND cm.phone=$3) AS member_role
+              (SELECT cm.role FROM channel_members cm WHERE cm.channel_id=c.id AND cm.phone=$3) AS member_role,
+              EXISTS (SELECT 1 FROM merchant_accounts m WHERE m.channel_id=c.id AND m.status='active') AS payments_enabled
        FROM channels c WHERE ($2::text IS NULL OR c.id=$2) ORDER BY c.created_at DESC LIMIT 500`,
       [uid, onlyId, phone],
     )
@@ -40,7 +42,7 @@ export async function buildChannels(user, onlyId = null) {
   return chs.map((c) => channelJson(c, user, byChannel.get(c.id) || []));
 }
 
-const ORDER_COND = `(o.buyer_id=$1 OR EXISTS (SELECT 1 FROM order_lines l JOIN channels c ON c.id=l.channel_id WHERE l.order_ref=o.ref AND c.owner_id=$1))`;
+const ORDER_COND = `((o.buyer_id=$1 OR EXISTS (SELECT 1 FROM order_lines l JOIN channels c ON c.id=l.channel_id WHERE l.order_ref=o.ref AND c.owner_id=$1)) AND (o.status < 5 OR o.buyer_id=$1))`;
 
 /** État complet de l'utilisateur, au même format que le fichier local de l'app. */
 export async function buildSnapshot(user) {
@@ -50,7 +52,7 @@ export async function buildSnapshot(user) {
   const revd = (await db.query(`SELECT r.* FROM order_reviewed r JOIN orders o ON o.ref=r.order_ref WHERE ${ORDER_COND}`, [user.id])).rows;
   const reviews = (await db.query('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 2000')).rows;
   const addresses = (await db.query('SELECT * FROM addresses WHERE user_id=$1', [user.id])).rows;
-  const payouts = (await db.query('SELECT * FROM payouts WHERE user_id=$1 ORDER BY created_at DESC', [user.id])).rows;
+  const payouts = (await db.query('SELECT p.*, d.phone, d.bank_name FROM merchant_payouts p JOIN channels c ON c.id=p.channel_id LEFT JOIN payout_destinations d ON d.id=p.destination_id WHERE c.owner_id=$1 ORDER BY p.created_at DESC LIMIT 200', [user.id])).rows;
   const notices = (await db.query('SELECT * FROM notices WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100', [user.id])).rows;
   const favs = (await db.query('SELECT post_id FROM favorites WHERE user_id=$1', [user.id])).rows;
   const snap = {
@@ -59,7 +61,7 @@ export async function buildSnapshot(user) {
     orders: orders.map((o) => orderJson(o, lines.filter((l) => l.order_ref === o.ref), revd.filter((r) => r.order_ref === o.ref).map((r) => r.post_id))),
     reviews: reviews.map(reviewJson),
     addresses: addresses.map(addressJson),
-    payouts: payouts.map(payoutJson),
+    payouts: payouts.map((p) => ({ id: p.id, channelId: p.channel_id, amount: p.amount, phone: p.phone ? `••••${String(p.phone).slice(-4)}` : p.bank_name || '', date: new Date(p.created_at).toISOString(), status: p.status })),
     notices: notices.map(noticeJson),
     favorites: favs.map((f) => f.post_id),
   };
@@ -96,6 +98,9 @@ export async function buildSnapshot(user) {
   snap.members = (await db.query(`SELECT m.* FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE c.owner_id=$1`, [user.id])).rows.map(memberJson);
   snap.demand = (await db.query(`SELECT d.* FROM demand_terms d JOIN channels c ON c.id=d.channel_id WHERE ${MGR} ORDER BY d.count DESC LIMIT 200`, P)).rows.map(demandJson);
   snap.alerts = (await db.query('SELECT item_id FROM stock_alerts WHERE user_id=$1', [user.id])).rows.map((r) => r.item_id);
+  const owned = (await db.query('SELECT channel_id FROM merchant_accounts m JOIN channels c ON c.id=m.channel_id WHERE c.owner_id=$1', [user.id])).rows;
+  snap.merchants = [];
+  for (const o of owned) snap.merchants.push(await merchantSummary(db, o.channel_id));
   if (user.isAdmin) snap.reports = (await db.query('SELECT * FROM reports ORDER BY created_at DESC LIMIT 500')).rows.map(reportJson);
   return snap;
 }

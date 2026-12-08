@@ -19,7 +19,7 @@ export function channelJson(c, user, posts) {
     preview: last ? last.title || last.text || 'Nouvelle publication' : '', time: last ? last.time : '',
     created: c.created, followers: Number(c.followers || 0), unread: 0, color: Number(c.color),
     mine: !!user && c.owner_id === user.id, followed: !!c.followed, muted: false, storageMo: 0,
-    verified: !!c.verified, delivers: !!c.delivers, deliveryFee: c.delivery_fee, ownerPhone: null,
+    verified: !!c.verified, payments: !!c.payments_enabled, delivers: !!c.delivers, deliveryFee: c.delivery_fee, ownerPhone: null,
     logo: null, logoUrl: c.logo_url, role: c.member_role || null, posts,
   };
 }
@@ -28,7 +28,7 @@ export function orderJson(o, lines, reviewed) {
   return {
     ref: o.ref, provider: o.provider, phone: o.phone, buyer: o.buyer_name, address: o.address,
     lines: lines.map((l) => ({ c: l.channel_id, p: l.post_id, q: l.qty, v: l.variant, t: l.title, pr: l.unit_price })),
-    delivery: !!o.delivery, fees: o.fees || {}, date: iso(o.created_at), status: o.status, refunded: !!o.refunded,
+    delivery: !!o.delivery, fees: o.fees || {}, date: iso(o.created_at), status: o.status, refunded: !!o.refunded, online: o.payment_mode === 'online', payState: o.payment_state,
     reviewed,
   };
 }

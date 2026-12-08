@@ -1,9 +1,11 @@
 import { config } from './config.js';
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = undefined, extra = undefined) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.extra = extra;
   }
 }
 

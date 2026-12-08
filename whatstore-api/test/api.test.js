@@ -1,50 +1,9 @@
 import assert from 'node:assert/strict';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { activate, api, buyOnline, jobs, login, op, push, S, snapshot, start, stop } from './setup.js';
 
-process.env.DB_DRIVER = 'pglite';
-process.env.OTP_FIXED = '123456';
-process.env.RATE_LIMIT_DISABLED = 'true';
-process.env.PAYMENT_POLL_MS = '5';
-process.env.UPLOAD_DIR = path.join(os.tmpdir(), `ws-uploads-${process.pid}`);
-process.env.ADMIN_PHONES = '0197000009';
-
-const { initDb, closeDb } = await import('../src/db.js');
-const { createApp } = await import('../src/app.js');
-
-let server, base;
-before(async () => {
-  await initDb();
-  server = createApp().listen(0);
-  base = `http://127.0.0.1:${server.address().port}`;
-});
-after(async () => {
-  server.close();
-  await closeDb();
-});
-
-async function api(method, p, body, token) {
-  const res = await fetch(base + p, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let json;
-  try { json = JSON.parse(text); } catch { json = text; }
-  return { status: res.status, json };
-}
-
-async function login(phone, name) {
-  assert.equal((await api('POST', '/auth/request-code', { phone })).status, 200);
-  const r = await api('POST', '/auth/verify', { phone, code: '123456', name });
-  assert.equal(r.status, 200);
-  return r.json.token;
-}
-let n = 0;
-const op = (type, payload) => ({ id: `op${++n}`, type, payload, date: new Date().toISOString() });
-const push = (t, type, payload) => api('POST', '/sync/ops', op(type, payload), t);
+before(start);
+after(stop);
 
 test('parcours complet : boutique, commande, livraison, avis, retrait, remboursement', async () => {
   const seller = await login('0197000001', 'Vendeur');
@@ -64,26 +23,21 @@ test('parcours complet : boutique, commande, livraison, avis, retrait, rembourse
   // abonnement
   assert.equal((await push(buyer, 'store.follow', { channelId: 'ch1', followed: true })).status, 200);
 
-  // commande sans paiement refusée
+  // commande à régler au retrait (sans paiement en ligne) ; option obligatoire
   const order = { ref: 'WS100', delivery: false, lines: [{ c: 'ch1', p: 'p1', q: 2, v: 'S' }] };
-  assert.equal((await push(buyer, 'order.create', { entity: order })).status, 402);
-
-  // option obligatoire
-  assert.equal((await api('POST', '/payments', { provider: 'MTN MoMo', phone: '0197000002', amount: 2000, reference: 'WS100' }, buyer)).json.ok, true);
   assert.equal((await push(buyer, 'order.create', { entity: { ...order, lines: [{ c: 'ch1', p: 'p1', q: 2 }] } })).status, 400);
-
-  // commande valide + idempotence
   const o = op('order.create', { entity: order });
   assert.equal((await api('POST', '/sync/ops', o, buyer)).status, 200);
-  assert.equal((await api('POST', '/sync/ops', o, buyer)).status, 200);
-  let snap = (await api('GET', '/sync/snapshot', null, buyer)).json;
+  assert.equal((await api('POST', '/sync/ops', o, buyer)).status, 200); // idempotent
+  let snap = await snapshot(buyer);
   assert.equal(snap.channels[0].posts[0].stock, 1);
   assert.equal(snap.orders.length, 1);
+  assert.equal(snap.orders[0].online, false);
   assert.equal(snap.channels[0].followed, true);
   assert.equal(snap.channels[0].mine, false);
+  assert.equal(snap.channels[0].payments, false);
 
   // stock insuffisant
-  await api('POST', '/payments', { provider: 'MTN MoMo', phone: '0197000002', amount: 2000, reference: 'WS101' }, buyer);
   assert.equal((await push(buyer, 'order.create', { entity: { ref: 'WS101', lines: [{ c: 'ch1', p: 'p1', q: 2, v: 'M' }] } })).status, 409);
 
   // statuts : seulement le vendeur, dans l'ordre
@@ -95,21 +49,23 @@ test('parcours complet : boutique, commande, livraison, avis, retrait, rembourse
   assert.equal((await push(buyer, 'review.create', { entity: { id: 'r1', postId: 'p1', rating: 5, text: 'Top' } })).status, 200);
   assert.equal((await push(buyer, 'review.create', { entity: { id: 'r2', postId: 'p1', rating: 4 } })).status, 403);
 
-  // retrait : solde = 2000 - 5 % = 1900
-  assert.equal((await push(seller, 'payout.request', { entity: { id: 'po1', channelId: 'ch1', amount: 5000, phone: '0197000001' } })).status, 400);
-  assert.equal((await push(seller, 'payout.request', { entity: { id: 'po2', channelId: 'ch1', amount: 1900, phone: '0197000001' } })).status, 200);
-  assert.equal((await push(seller, 'payout.request', { entity: { id: 'po3', channelId: 'ch1', amount: 1000, phone: '0197000001' } })).status, 400);
-
-  // livraison : frais calculés par le serveur, annulation = remboursement + stock restitué
+  // paiement en ligne : livraison, frais calculés par le serveur ; annulation = remboursement + stock restitué
   await push(seller, 'post.update', { postId: 'p1', entity: { id: 'p1', type: 1, title: 'Sac', text: 'Beau sac', price: 1000, stock: 5, variants: ['S', 'M'], category: 'Sacs' } });
-  await api('POST', '/payments', { provider: 'Moov Money', phone: '0197000002', amount: 2000, reference: 'WS102' }, buyer);
-  assert.equal((await push(buyer, 'order.create', { entity: { ref: 'WS102', delivery: true, address: 'Cotonou', lines: [{ c: 'ch1', p: 'p1', q: 1, v: 'M' }] } })).status, 200);
+  await activate(seller, 'ch1');
+  const iid = await buyOnline(buyer, { ref: 'WS102', delivery: true, address: 'Cotonou', lines: [{ p: 'p1', q: 1, v: 'M' }] });
+  snap = await snapshot(buyer);
+  assert.equal(snap.orders.find((x) => x.ref === 'WS102').status, 0);
+  assert.equal(snap.orders.find((x) => x.ref === 'WS102').online, true);
+  assert.equal(snap.channels[0].payments, true);
+  assert.equal(snap.channels[0].posts[0].stock, 4);
   assert.equal((await push(buyer, 'order.status', { ref: 'WS102', status: 4 })).status, 200);
-  snap = (await api('GET', '/sync/snapshot', null, buyer)).json;
+  await jobs();
+  snap = await snapshot(buyer);
   const o2 = snap.orders.find((x) => x.ref === 'WS102');
   assert.equal(o2.status, 4);
   assert.equal(o2.refunded, true);
   assert.equal(snap.channels[0].posts[0].stock, 5);
+  assert.ok(iid);
 
   // vue vendeur
   const sSnap = (await api('GET', '/sync/snapshot', null, seller)).json;
@@ -145,15 +101,15 @@ test('upload de média et pages de partage', async () => {
   const fd = new FormData();
   fd.append('kind', 'post');
   fd.append('file', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), 'a.jpg');
-  const r = await fetch(`${base}/media`, { method: 'POST', headers: { Authorization: `Bearer ${t}` }, body: fd });
+  const r = await fetch(`${S.base}/media`, { method: 'POST', headers: { Authorization: `Bearer ${t}` }, body: fd });
   assert.equal(r.status, 200);
   const { url } = await r.json();
   assert.match(url, /\/uploads\/.+\.jpg$/);
-  assert.equal((await fetch(url.replace(/^https?:\/\/[^/]+/, base))).status, 200);
+  assert.equal((await fetch(url.replace(/^https?:\/\/[^/]+/, S.base))).status, 200);
   const bad = new FormData();
   bad.append('file', new Blob(['x'], { type: 'text/html' }), 'a.html');
-  assert.equal((await fetch(`${base}/media`, { method: 'POST', headers: { Authorization: `Bearer ${t}` }, body: bad })).status, 400);
-  const html = await (await fetch(`${base}/s/ch1`)).text();
+  assert.equal((await fetch(`${S.base}/media`, { method: 'POST', headers: { Authorization: `Bearer ${t}` }, body: bad })).status, 400);
+  const html = await (await fetch(`${S.base}/s/ch1`)).text();
   assert.match(html, /Boutique Test/);
 });
 
@@ -191,8 +147,8 @@ test('catalogue physique : étiquettes, produits, stock unifié magasin / en lig
   assert.equal((await push(seller, 'catalog.item.save', { entity: { ...item, postId: 'p9' } })).status, 200);
 
   // vente en ligne -> le catalogue baisse aussi
-  assert.equal((await api('POST', '/payments', { provider: 'MTN MoMo', phone: '0197000012', amount: 1500, reference: 'WS300' }, buyer)).json.ok, true);
-  assert.equal((await push(buyer, 'order.create', { entity: { ref: 'WS300', lines: [{ c: 'ch2', p: 'p9', q: 3 }] } })).status, 200);
+  await activate(seller, 'ch2');
+  await buyOnline(buyer, { ref: 'WS300', lines: [{ p: 'p9', q: 3 }] });
   let sSnap = (await api('GET', '/sync/snapshot', null, seller)).json;
   assert.equal(sSnap.items.find((i) => i.id === 'it1').stock, 7);
   assert.equal(sSnap.channels.find((c) => c.id === 'ch2').posts[0].stock, 7);
@@ -206,6 +162,7 @@ test('catalogue physique : étiquettes, produits, stock unifié magasin / en lig
 
   // annulation de la commande en ligne : stock restitué partout
   assert.equal((await push(buyer, 'order.status', { ref: 'WS300', status: 4 })).status, 200);
+  await jobs();
   sSnap = (await api('GET', '/sync/snapshot', null, seller)).json;
   assert.equal(sSnap.items.find((i) => i.id === 'it1').stock, 5);
   assert.equal(sSnap.channels.find((c) => c.id === 'ch2').posts[0].stock, 5);
@@ -222,7 +179,7 @@ test('catalogue physique : étiquettes, produits, stock unifié magasin / en lig
   assert.equal((await api('GET', '/catalog/ch2/6001')).json.item.id, 'it1'); // par code-barres
   assert.equal((await api('GET', '/catalog/ch2/BBBBBB')).json.blank, true); // étiquette vierge
   assert.equal((await api('GET', '/catalog/ch2/ZZZZZZ')).status, 404);
-  assert.match(await (await fetch(`${base}/q/ch2/AAAAAA`)).text(), /Cahier 100 pages/);
+  assert.match(await (await fetch(`${S.base}/q/ch2/AAAAAA`)).text(), /Cahier 100 pages/);
 
   // snapshot : abonné voit le catalogue sans les données sensibles, vendeur voit étiquettes vierges et mouvements
   assert.equal((await api('GET', '/sync/snapshot', null, buyer)).json.items.length, 0);

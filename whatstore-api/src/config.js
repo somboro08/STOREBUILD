@@ -24,6 +24,20 @@ export const config = {
   allowMockPayments: env.ALLOW_MOCK_PAYMENTS === 'true' || !prod,
   webhookSecret: env.WEBHOOK_SECRET || '',
   reservationHours: Number(env.RESERVATION_HOURS || 24),
+  pspProvider: env.PSP_PROVIDER || 'mock',
+  pspWebhookSecret: env.PSP_WEBHOOK_SECRET || (prod ? '' : 'dev-psp-secret'),
+  checkoutHoldMinutes: Number(env.CHECKOUT_HOLD_MINUTES || 10),
+  minPayment: Number(env.MIN_PAYMENT || 100),
+  maxPayment: Number(env.MAX_PAYMENT || 2_000_000),
+  dailyUserLimit: Number(env.DAILY_USER_LIMIT || 5_000_000),
+  duplicateWindowMinutes: Number(env.DUPLICATE_WINDOW_MIN || 30),
+  maxFailedPerHour: Number(env.MAX_FAILED_PER_HOUR || 5),
+  merchantAutoApprove: env.MERCHANT_AUTO_APPROVE ? env.MERCHANT_AUTO_APPROVE === 'true' : !prod,
+  payoutFeeRate: Number(env.PAYOUT_FEE_RATE || 0.01),
+  payoutFeeMin: Number(env.PAYOUT_FEE_MIN || 100),
+  payoutDailyLimit: Number(env.PAYOUT_DAILY_LIMIT || 5_000_000),
+  destinationCooldownHours: Number(env.DESTINATION_COOLDOWN_HOURS ?? (prod ? 24 : 0)),
+  fundsHoldHours: Number(env.FUNDS_HOLD_HOURS || 72),
   paymentPollMs: Number(env.PAYMENT_POLL_MS || 3000),
   androidPackage: env.ANDROID_PACKAGE || 'store.whatstore.whatstore',
   androidSha256: env.ANDROID_SHA256 || '',
@@ -31,6 +45,7 @@ export const config = {
 };
 
 if (prod && !config.jwtSecret) throw new Error('JWT_SECRET est obligatoire en production');
-if (prod && config.paymentProvider === 'mock' && !config.allowMockPayments) {
-  throw new Error('PAYMENT_PROVIDER=mock interdit en production (ou ALLOW_MOCK_PAYMENTS=true)');
+if (prod && config.pspProvider === 'mock' && !config.allowMockPayments) {
+  throw new Error('PSP_PROVIDER=mock interdit en production (ou ALLOW_MOCK_PAYMENTS=true)');
 }
+if (prod && !config.pspWebhookSecret) throw new Error('PSP_WEBHOOK_SECRET est obligatoire en production');

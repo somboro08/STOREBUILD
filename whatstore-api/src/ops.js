@@ -1,12 +1,9 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { tx } from './db.js';
-import { refundByReference } from './payments.js';
+import { applyStock, freshItem, holdStock, mirrorToCatalog, notice, releaseStock, resolveCart, uid } from './core.js';
+import { cancelPaidOrder, cancelUnpaidOrder, releaseOrderFunds } from './payments/orders.js';
 import { HttpError, int, normalizePhone, str, url } from './util.js';
-
-const uid = (p) => `${p}_${crypto.randomUUID()}`;
-const notice = (q, userId, title, body = '') =>
-  q.query('INSERT INTO notices (id,user_id,title,body) VALUES ($1,$2,$3,$4)', [uid('n'), userId, title, body]);
 
 const MANAGE = ['owner', 'manager'];
 const CAT = ['owner', 'manager', 'stock'];
@@ -28,27 +25,6 @@ async function staffChannel(q, id, user, allowed) {
   const c = (await q.query('SELECT * FROM channels WHERE id=$1', [str(id, 80)])).rows[0];
   return { ...c, role };
 }
-
-/** Mouvement de stock unique : produit, historique, publication en ligne liée, alertes « de retour en stock ». */
-async function applyStock(q, it, delta, kind, note = '', by = '', id = null) {
-  const before = Number(it.stock);
-  const after = Math.max(0, before + delta);
-  await q.query('UPDATE catalog_items SET stock=$2 WHERE id=$1', [it.id, after]);
-  await q.query(
-    'INSERT INTO stock_movements (id, item_id, channel_id, delta, kind, note, by_name, balance_after) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING',
-    [id || uid('m'), it.id, it.channel_id, after - before, kind, note, by, after],
-  );
-  if (it.post_id) await q.query('UPDATE posts SET stock=$2, sold=($2<=0) WHERE id=$1', [it.post_id, after]);
-  if (before <= 0 && after > 0) {
-    const subs = (await q.query('SELECT user_id FROM stock_alerts WHERE item_id=$1', [it.id])).rows;
-    for (const sub of subs) await notice(q, sub.user_id, `De retour : ${it.name}`, 'Ce produit est de nouveau disponible.');
-    await q.query('DELETE FROM stock_alerts WHERE item_id=$1', [it.id]);
-  }
-  it.stock = after;
-  return after;
-}
-
-const freshItem = async (q, id) => (await q.query('SELECT * FROM catalog_items WHERE id=$1', [id])).rows[0];
 
 async function ownChannel(q, id, user) {
   const c = (await q.query('SELECT * FROM channels WHERE id=$1', [str(id, 80)])).rows[0];
@@ -81,39 +57,6 @@ function postFields(e) {
 }
 
 const KINDS = ['entree', 'vente', 'perte', 'retour', 'inventaire', 'vente_en_ligne', 'initial', 'reservation'];
-
-/** Répercute un mouvement de stock d'une publication en ligne sur le produit de catalogue lié. */
-async function mirrorToCatalog(q, postId, delta, kind, by = '') {
-  const it = (await q.query('SELECT * FROM catalog_items WHERE post_id=$1 AND active', [postId])).rows[0];
-  if (it) await applyStock(q, it, delta, kind, '', by);
-}
-
-async function cancelOrder(q, o, lines) {
-  for (const l of lines) {
-    await q.query('UPDATE posts SET stock = stock + $2, sold = false WHERE id=$1 AND stock IS NOT NULL', [l.post_id, l.qty]);
-    await mirrorToCatalog(q, l.post_id, l.qty, 'retour');
-  }
-  const r = await refundByReference(q, o.ref);
-  await q.query('UPDATE orders SET status=4, refunded=$2 WHERE ref=$1', [o.ref, !!r.ok]);
-}
-
-/** Solde d'une boutique : ventes livrées - commission - retraits (même calcul que l'app). */
-async function balanceOf(q, channelId) {
-  const rows = (
-    await q.query(
-      `SELECT o.ref, o.fees, COALESCE(SUM(l.unit_price*l.qty),0)::int AS items FROM orders o
-       JOIN order_lines l ON l.order_ref=o.ref WHERE o.status=3 AND l.channel_id=$1 GROUP BY o.ref, o.fees`,
-      [channelId],
-    )
-  ).rows;
-  let earned = 0;
-  for (const r of rows) {
-    const fee = Number((r.fees || {})[channelId] || 0);
-    earned += r.items + fee - Math.round(r.items * config.commissionRate);
-  }
-  const paid = Number((await q.query('SELECT COALESCE(SUM(amount),0)::int AS s FROM payouts WHERE channel_id=$1', [channelId])).rows[0].s);
-  return earned - paid;
-}
 
 const handlers = {
   async 'store.create'(q, user, p) {
@@ -219,91 +162,57 @@ const handlers = {
     }
   },
 
+  /** Commande à régler au retrait / à la livraison (sans paiement en ligne). Le paiement en ligne passe par POST /v1/checkout. */
   async 'order.create'(q, user, p) {
     const e = p.entity || {};
     const ref = str(e.ref, 64);
-    if (ref.length < 3) throw new HttpError(400, 'Référence invalide');
+    if (ref.length < 3) throw new HttpError(400, 'Référence invalide', 'invalid_ref');
     if ((await q.query('SELECT 1 FROM orders WHERE ref=$1', [ref])).rows.length) return; // idempotent
-    const lines = Array.isArray(e.lines) ? e.lines : [];
-    if (!lines.length || lines.length > 50) throw new HttpError(400, 'Panier invalide');
     const delivery = !!e.delivery;
     const address = str(e.address, 300);
-    if (delivery && !address.trim()) throw new HttpError(400, 'Adresse de livraison obligatoire');
-
-    let items = 0;
-    const resolved = [];
-    const chans = new Map();
-    for (const l of lines) {
-      const qty = int(l.q, 1, 99);
-      const post = (
-        await q.query(
-          `SELECT p.*, c.delivers, c.delivery_fee, c.owner_id FROM posts p JOIN channels c ON c.id=p.channel_id WHERE p.id=$1`,
-          [str(l.p, 80)],
-        )
-      ).rows[0];
-      if (!post || post.price == null) throw new HttpError(404, 'Produit introuvable');
-      if (post.sold) throw new HttpError(409, `« ${post.title} » est terminé`);
-      if (post.owner_id === user.id && !config.allowSelfPurchase) throw new HttpError(403, 'Tu ne peux pas acheter dans ta propre boutique');
-      const variant = str(l.v ?? '', 50);
-      if ((post.variants || []).length && !post.variants.includes(variant)) throw new HttpError(400, `Choisis une option pour « ${post.title} »`);
-      if (post.stock != null) {
-        const r = await q.query('UPDATE posts SET stock = stock - $2, sold = (stock - $2) <= 0 WHERE id=$1 AND stock >= $2 RETURNING stock', [post.id, qty]);
-        if (!r.rows.length) throw new HttpError(409, `Stock insuffisant pour « ${post.title} »`);
-        await mirrorToCatalog(q, post.id, -qty, 'vente_en_ligne', user.name);
-      }
-      items += post.price * qty;
-      chans.set(post.channel_id, { fee: post.delivery_fee, delivers: post.delivers, owner: post.owner_id });
-      resolved.push({ channel_id: post.channel_id, post_id: post.id, title: post.title, unit_price: post.price, qty, variant });
-    }
-    const fees = {};
-    let feeTotal = 0;
-    if (delivery) {
-      for (const [cid, c] of chans) {
-        if (!c.delivers) throw new HttpError(400, 'Une boutique du panier ne propose pas la livraison');
-        fees[cid] = c.fee;
-        feeTotal += c.fee;
-      }
-    }
-    const total = items + feeTotal;
-    const pay = (await q.query('SELECT * FROM payments WHERE reference=$1', [ref])).rows[0];
-    if (!pay || pay.user_id !== user.id || pay.status !== 'succeeded' || pay.amount !== total) {
-      throw new HttpError(402, 'Paiement introuvable ou montant incorrect');
-    }
+    if (delivery && !address.trim()) throw new HttpError(400, 'Adresse de livraison obligatoire', 'address_required');
+    const cart = await resolveCart(q, user, e.lines, delivery);
+    await holdStock(q, cart.resolved, user.name);
     await q.query(
-      `INSERT INTO orders (ref, buyer_id, provider, phone, buyer_name, address, delivery, status, items_total, fee_total, total, fees)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11::jsonb)`,
-      [ref, user.id, pay.provider, pay.phone, user.name, address, delivery, items, feeTotal, total, JSON.stringify(fees)],
+      `INSERT INTO orders (ref, buyer_id, provider, phone, buyer_name, address, delivery, status, items_total, fee_total, total, fees, payment_mode, payment_state)
+       VALUES ($1,$2,'','',$3,$4,$5,0,$6,$7,$8,$9::jsonb,'offline','pay_on_receipt')`,
+      [ref, user.id, user.name, address, delivery, cart.items, cart.feeTotal, cart.total, JSON.stringify(cart.fees)],
     );
-    for (const l of resolved) {
+    for (const l of cart.resolved) {
       await q.query('INSERT INTO order_lines (order_ref, channel_id, post_id, title, unit_price, qty, variant) VALUES ($1,$2,$3,$4,$5,$6,$7)',
         [ref, l.channel_id, l.post_id, l.title, l.unit_price, l.qty, l.variant]);
     }
-    await notice(q, user.id, `Commande ${ref} payée`, `${total} FCFA via ${pay.provider}`);
-    for (const c of chans.values()) {
-      if (c.owner !== user.id) await notice(q, c.owner, `Nouvelle commande ${ref}`, `${user.name} · ${total} FCFA`);
+    await notice(q, user.id, `Commande ${ref} envoyée`, `${cart.total} FCFA à régler à la réception`);
+    for (const c of cart.chans.values()) {
+      if (c.owner !== user.id) await notice(q, c.owner, `Nouvelle commande ${ref}`, `${user.name} · ${cart.total} FCFA (à régler à la réception)`);
     }
   },
 
   async 'order.status'(q, user, p) {
-    const o = (await q.query('SELECT * FROM orders WHERE ref=$1', [str(p.ref, 64)])).rows[0];
-    if (!o) throw new HttpError(404, 'Commande introuvable');
+    const o = (await q.query('SELECT * FROM orders WHERE ref=$1 FOR UPDATE', [str(p.ref, 64)])).rows[0];
+    if (!o) throw new HttpError(404, 'Commande introuvable', 'order_not_found');
     const lines = (await q.query('SELECT * FROM order_lines WHERE order_ref=$1', [o.ref])).rows;
     const owners = (await q.query('SELECT DISTINCT c.owner_id FROM order_lines l JOIN channels c ON c.id=l.channel_id WHERE l.order_ref=$1', [o.ref])).rows.map((r) => r.owner_id);
     const isBuyer = o.buyer_id === user.id;
     const isSeller = owners.includes(user.id);
     const target = int(p.status, 0, 4);
     if (target === o.status) return;
+    if (o.status >= 5) {
+      if (target === 4 && isBuyer) return void (await cancelUnpaidOrder(q, o, lines));
+      throw new HttpError(409, 'Commande en attente de paiement', 'awaiting_payment');
+    }
     if (target === 4) {
-      if (o.status >= 3) throw new HttpError(409, 'Commande déjà livrée ou annulée');
-      if (!(isSeller || (isBuyer && o.status === 0))) throw new HttpError(403, 'Annulation non autorisée');
-      await cancelOrder(q, o, lines);
-      await notice(q, isBuyer ? o.buyer_id : o.buyer_id, `Commande ${o.ref} annulée`, 'Remboursement en cours');
+      if (o.status >= 3) throw new HttpError(409, 'Commande déjà livrée ou annulée', 'order_closed');
+      if (!(isSeller || (isBuyer && o.status === 0))) throw new HttpError(403, 'Annulation non autorisée', 'forbidden');
+      await cancelPaidOrder(q, o, lines);
+      await notice(q, o.buyer_id, `Commande ${o.ref} annulée`, o.payment_mode === 'online' ? 'Remboursement en cours' : '');
       for (const ow of owners) if (ow !== user.id) await notice(q, ow, `Commande ${o.ref} annulée`);
       return;
     }
-    if (!isSeller) throw new HttpError(403, 'Réservé à la boutique');
-    if (o.status >= 3 || target !== o.status + 1) throw new HttpError(409, 'Changement de statut invalide');
+    if (!isSeller) throw new HttpError(403, 'Réservé à la boutique', 'forbidden');
+    if (o.status >= 3 || target !== o.status + 1) throw new HttpError(409, 'Changement de statut invalide', 'invalid_transition');
     await q.query('UPDATE orders SET status=$2 WHERE ref=$1', [o.ref, target]);
+    if (target === 3 && o.payment_mode === 'online') await releaseOrderFunds(q, o.ref); // l'argent devient disponible pour la boutique
     await notice(q, o.buyer_id, `Commande ${o.ref}`, ['', 'Confirmée par la boutique', 'Prête', 'Livrée'][target]);
   },
 
@@ -331,18 +240,6 @@ const handlers = {
     const id = str(p.channelId, 80);
     if (!(await q.query('SELECT 1 FROM channels WHERE id=$1', [id])).rows.length) throw new HttpError(404, 'Boutique introuvable');
     await q.query('INSERT INTO reports (channel_id, reporter_id, reporter_name, reason) VALUES ($1,$2,$3,$4)', [id, user.id, user.name, str(p.reason, 300)]);
-  },
-
-  async 'payout.request'(q, user, p) {
-    const e = p.entity || {};
-    const c = await ownChannel(q, e.channelId, user);
-    const amount = int(e.amount, 1, 100_000_000);
-    if (amount < config.minPayout) throw new HttpError(400, `Minimum ${config.minPayout} FCFA`);
-    const id = str(e.id, 80) || uid('p');
-    if ((await q.query('SELECT 1 FROM payouts WHERE id=$1', [id])).rows.length) return;
-    if (amount > (await balanceOf(q, c.id))) throw new HttpError(400, 'Solde insuffisant');
-    await q.query('INSERT INTO payouts (id, channel_id, user_id, amount, phone) VALUES ($1,$2,$3,$4,$5)', [id, c.id, user.id, amount, str(e.phone, 30)]);
-    await notice(q, user.id, 'Retrait demandé', `${amount} FCFA vers ${e.phone || ''}`);
   },
 
   async 'catalog.group.save'(q, user, p) {

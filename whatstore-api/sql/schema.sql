@@ -327,3 +327,154 @@ CREATE TABLE IF NOT EXISTS product_registry (
   uses INTEGER NOT NULL DEFAULT 1,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ---- Paiements : caisse marchande, grand livre, intentions de paiement, remboursements, retraits
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mode TEXT NOT NULL DEFAULT 'offline';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_state TEXT NOT NULL DEFAULT 'pay_on_receipt';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS intent_id TEXT;
+
+CREATE TABLE IF NOT EXISTS merchant_accounts (
+  channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending_review',
+  legal_name TEXT NOT NULL DEFAULT '',
+  kyc_level INTEGER NOT NULL DEFAULT 0,
+  suspended_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  approved_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS ledger_txns (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL DEFAULT '',
+  memo TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ledger_entries (
+  id SERIAL PRIMARY KEY,
+  txn_id TEXT NOT NULL REFERENCES ledger_txns(id),
+  account TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ledger_entries_account_idx ON ledger_entries (account);
+CREATE INDEX IF NOT EXISTS ledger_entries_txn_idx ON ledger_entries (txn_id);
+
+CREATE TABLE IF NOT EXISTS payment_intents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  order_ref TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  network TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'requires_payment',
+  psp TEXT NOT NULL DEFAULT '',
+  psp_ref TEXT,
+  failure_code TEXT,
+  failure_message TEXT,
+  review_reason TEXT,
+  allocations JSONB NOT NULL DEFAULT '[]',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_polled_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS payment_intents_order_idx ON payment_intents (order_ref);
+CREATE INDEX IF NOT EXISTS payment_intents_fp_idx ON payment_intents (fingerprint);
+CREATE INDEX IF NOT EXISTS payment_intents_status_idx ON payment_intents (status);
+CREATE INDEX IF NOT EXISTS payment_intents_psp_idx ON payment_intents (psp_ref);
+
+CREATE TABLE IF NOT EXISTS payment_events (
+  id SERIAL PRIMARY KEY,
+  intent_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  data JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  route TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'in_progress',
+  status_code INTEGER,
+  response JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  type TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'received',
+  error TEXT,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  processed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS settlements (
+  order_ref TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  commission INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'held',
+  release_at TIMESTAMPTZ NOT NULL,
+  released_at TIMESTAMPTZ,
+  PRIMARY KEY (order_ref, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS refunds (
+  id TEXT PRIMARY KEY,
+  intent_id TEXT NOT NULL,
+  order_ref TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  psp_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  refund_psp_ref TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  failure_code TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS payout_destinations (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  network TEXT,
+  phone TEXT,
+  bank_name TEXT,
+  account_number TEXT,
+  holder TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending_verification',
+  verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS merchant_payouts (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  destination_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  fee INTEGER NOT NULL DEFAULT 0,
+  net INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'requested',
+  psp_ref TEXT,
+  failure_code TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  requested_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS merchant_payouts_channel_idx ON merchant_payouts (channel_id, created_at);
