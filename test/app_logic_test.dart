@@ -4,6 +4,8 @@ import 'package:whatstore/data.dart';
 import 'package:whatstore/catalog_models.dart';
 import 'package:whatstore/models.dart';
 import 'package:whatstore/services/csv.dart';
+import 'package:whatstore/services/pay_api.dart';
+import 'package:whatstore/models.dart';
 import 'package:whatstore/services/launcher.dart';
 import 'package:whatstore/state.dart';
 
@@ -187,6 +189,25 @@ void main() {
       expect(mapHeader('Désignation'), 'name');
       expect(mapHeader('Prix d\'achat'), 'cost');
       expect(mapHeader('Code-barres'), 'barcode');
+    });
+  });
+
+  group('paiement en ligne', () {
+    test('clés d\'idempotence uniques', () {
+      final keys = {for (var i = 0; i < 300; i++) newIdemKey()};
+      expect(keys.length, 300);
+      expect(keys.first.length, greaterThan(15));
+    });
+
+    test('libellés de statut : à régler, en attente, échoué, remboursement', () {
+      Order o(OrderStatus s, {bool online = true, bool refunded = false, String pay = ''}) => Order(ref: 'W1', lines: [], provider: '', phone: '', buyerName: '', delivery: false, status: s, online: online, refunded: refunded, payState: pay);
+      expect(o(OrderStatus.paid, online: false).statusText, 'Reçue · à régler');
+      expect(o(OrderStatus.paid).statusText, 'Payée');
+      expect(o(OrderStatus.awaiting).statusText, 'En attente de paiement');
+      expect(o(OrderStatus.payFailed).statusText, 'Paiement échoué');
+      expect(o(OrderStatus.cancelled, pay: 'refund_pending').statusText, 'Annulée · remboursement en cours');
+      expect(o(OrderStatus.cancelled, refunded: true).statusText, 'Annulée · remboursée');
+      expect(o(OrderStatus.payFailed).active, false);
     });
   });
 }

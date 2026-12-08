@@ -31,7 +31,7 @@ class OrdersScreen extends StatelessWidget {
                   padding: EdgeInsets.all(14),
                   decoration: BoxDecoration(color: C.bubble, borderRadius: BorderRadius.circular(14)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [Expanded(child: Text('Commande ${o.ref}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16))), StatusChip(o.status, refunded: o.refunded)]),
+                    Row(children: [Expanded(child: Text('Commande ${o.ref}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16))), StatusChip(o.status, refunded: o.refunded, text: o.statusText)]),
                     SizedBox(height: 4),
                     Text(fmtDate(o.date), style: TextStyle(color: C.sub, fontSize: 13)),
                     SizedBox(height: 8),
@@ -52,12 +52,13 @@ class OrdersScreen extends StatelessWidget {
 class StatusChip extends StatelessWidget {
   final OrderStatus s;
   final bool refunded;
-  const StatusChip(this.s, {super.key, this.refunded = false});
+  final String? text;
+  const StatusChip(this.s, {super.key, this.refunded = false, this.text});
   @override
   Widget build(BuildContext context) => Container(
         padding: EdgeInsets.symmetric(horizontal: 10, vertical: 3),
         decoration: BoxDecoration(color: s.color.withOpacity(.18), borderRadius: BorderRadius.circular(12)),
-        child: Text(s == OrderStatus.cancelled && refunded ? 'Annulée · remboursée' : s.label, style: TextStyle(color: s.color, fontSize: 12.5, fontWeight: FontWeight.w600)),
+        child: Text(text ?? (s == OrderStatus.cancelled && refunded ? 'Annulée · remboursée' : s.label), style: TextStyle(color: s.color, fontSize: 12.5, fontWeight: FontWeight.w600)),
       );
 }
 

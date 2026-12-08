@@ -6,6 +6,7 @@ import '../theme.dart';
 import '../widgets/avatar.dart';
 import '../widgets/helpers.dart';
 import '../widgets/verified_badge.dart';
+import 'payments_screen.dart';
 import 'store_hub_screen.dart';
 import 'channel_feed_screen.dart';
 import 'create_store_screen.dart';
@@ -56,6 +57,17 @@ class StoreDashboardScreen extends StatelessWidget {
           isThreeLine: true,
           trailing: Icon(Icons.chevron_right),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => StoreHubScreen(channel: channel))),
+        ),
+      ),
+      Container(
+        margin: EdgeInsets.fromLTRB(14, 0, 14, 6),
+        decoration: BoxDecoration(color: C.bubble, borderRadius: BorderRadius.circular(14)),
+        child: ListTile(
+          leading: Icon(Icons.account_balance_wallet_outlined, color: C.green, size: 30),
+          title: Text('Paiement en ligne et caisse', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(channel.payments ? 'Caisse active · solde, retraits, relevé' : 'Facultatif : encaisse par Mobile Money et retire ton argent', style: TextStyle(color: C.sub, fontSize: 13)),
+          trailing: Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PaymentsScreen(channel: channel))),
         ),
       ),
       if (list.isEmpty) Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Aucun produit en ligne. Appuie sur « Publier » ou publie depuis le catalogue.', textAlign: TextAlign.center, style: TextStyle(color: C.sub)))),

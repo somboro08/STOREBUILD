@@ -1,7 +1,7 @@
 name: whatstore
 description: Whatstore - achète et vends avec paiement mobile money.
 publish_to: none
-version: 0.7.0+1
+version: 0.8.0+1
 environment:
   sdk: ">=3.4.0 <4.0.0"
 dependencies:
