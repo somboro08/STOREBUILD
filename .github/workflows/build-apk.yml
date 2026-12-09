@@ -3,8 +3,10 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+    paths: ['frontend/**', '.github/workflows/build-apk.yml']
   pull_request:
     branches: [main]
+    paths: ['frontend/**']
   workflow_dispatch:
 
 jobs:
@@ -33,9 +35,40 @@ jobs:
         run: flutter pub get
         working-directory: frontend
 
-      - name: Build release APK
-        run: flutter build apk --release
+      # Les erreurs Dart sont publiées en annotations (visibles en haut de la page du run, lisibles via l'API)
+      - name: Analyse statique
         working-directory: frontend
+        continue-on-error: true
+        run: |
+          flutter analyze --no-pub > /tmp/analyze.txt 2>&1 || true
+          tail -n 3 /tmp/analyze.txt
+          n=$(grep -cE "^\s*error •" /tmp/analyze.txt || true)
+          if [ "$n" -gt 0 ]; then
+            msg=$(grep -E "^\s*error •" /tmp/analyze.txt | head -150 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            echo "::error title=flutter analyze : $n erreur(s)::$msg"
+            exit 1
+          fi
+
+      - name: Tests Flutter
+        working-directory: frontend
+        continue-on-error: true
+        run: |
+          flutter test --no-pub > /tmp/test.txt 2>&1 || { msg=$(tail -n 60 /tmp/test.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}'); echo "::error title=flutter test échoué::$msg"; exit 1; }
+          tail -n 3 /tmp/test.txt
+
+      - name: Build release APK
+        working-directory: frontend
+        run: |
+          set +e
+          flutter build apk --release > /tmp/build.txt 2>&1
+          code=$?
+          tail -n 15 /tmp/build.txt
+          if [ $code -ne 0 ]; then
+            msg=$(grep -E "Error|error:|e: |FAILURE|What went wrong|Execution failed|lib/.*\.dart:[0-9]+" /tmp/build.txt | head -80 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            tailmsg=$(tail -n 40 /tmp/build.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            echo "::error title=flutter build apk échoué::$msg%0A--- fin du journal ---%0A$tailmsg"
+          fi
+          exit $code
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
