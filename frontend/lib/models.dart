@@ -63,7 +63,7 @@ class Report {
   factory Report.fromJson(Map<String, dynamic> j) => Report(j['channelId'], j['reason'] ?? '', j['by'] ?? '', DateTime.parse(j['date']));
 }
 
-enum OrderStatus { paid, confirmed, ready, delivered, cancelled }
+enum OrderStatus { paid, confirmed, ready, delivered, cancelled, awaiting, payFailed }
 
 extension OrderStatusX on OrderStatus {
   String get label => const {
@@ -72,6 +72,8 @@ extension OrderStatusX on OrderStatus {
         OrderStatus.ready: 'Prête',
         OrderStatus.delivered: 'Livrée',
         OrderStatus.cancelled: 'Annulée',
+        OrderStatus.awaiting: 'En attente de paiement',
+        OrderStatus.payFailed: 'Paiement échoué',
       }[this]!;
   OrderStatus? get next => const {
         OrderStatus.paid: OrderStatus.confirmed,
@@ -89,6 +91,8 @@ extension OrderStatusX on OrderStatus {
         OrderStatus.ready: Color(0xFFAB47BC),
         OrderStatus.delivered: Color(0xFF25D366),
         OrderStatus.cancelled: Color(0xFFEF5350),
+        OrderStatus.awaiting: Color(0xFFFFB300),
+        OrderStatus.payFailed: Color(0xFFEF5350),
       }[this]!;
 }
 
@@ -125,6 +129,8 @@ class Order {
   final DateTime date;
   OrderStatus status;
   bool refunded;
+  final bool online; // payée en ligne (sinon : à régler à la réception)
+  String payState;
   final Set<String> reviewed; // ids des produits déjà notés
 
   Order({
@@ -139,6 +145,8 @@ class Order {
     DateTime? date,
     this.status = OrderStatus.paid,
     this.refunded = false,
+    this.online = true,
+    this.payState = '',
     Set<String>? reviewed,
   })  : fees = fees ?? {},
         date = date ?? DateTime.now(),
@@ -152,13 +160,19 @@ class Order {
   int totalFor(Channel c) => itemsFor(c) + feeFor(c);
   int commissionFor(Channel c) => (itemsFor(c) * Brand.commissionRate).round();
   int netFor(Channel c) => totalFor(c) - commissionFor(c);
-  bool get active => status != OrderStatus.delivered && status != OrderStatus.cancelled;
+  bool get active => status != OrderStatus.delivered && status != OrderStatus.cancelled && status != OrderStatus.payFailed;
+  String get statusText {
+    if (status == OrderStatus.cancelled && refunded) return 'Annulée · remboursée';
+    if (status == OrderStatus.cancelled && payState == 'refund_pending') return 'Annulée · remboursement en cours';
+    if (status == OrderStatus.paid && !online) return 'Reçue · à régler';
+    return status.label;
+  }
   Set<Channel> get channels => {for (final l in lines) l.channel};
 
   Map<String, dynamic> toJson() => {
         'ref': ref, 'provider': provider, 'phone': phone, 'buyer': buyerName, 'address': address,
         'lines': [for (final l in lines) l.toJson()], 'delivery': delivery, 'fees': fees,
-        'date': date.toIso8601String(), 'status': status.index, 'refunded': refunded, 'reviewed': reviewed.toList(),
+        'date': date.toIso8601String(), 'status': status.index, 'refunded': refunded, 'online': online, 'payState': payState, 'reviewed': reviewed.toList(),
       };
 
   static Order fromJson(Map<String, dynamic> j, Channel? Function(String) find) => Order(
@@ -166,7 +180,7 @@ class Order {
         address: j['address'] ?? '', delivery: j['delivery'] ?? false,
         lines: (j['lines'] as List? ?? []).map((x) => CartLine.fromJson(Map<String, dynamic>.from(x), find)).whereType<CartLine>().toList(),
         fees: Map<String, int>.from(j['fees'] ?? {}), date: DateTime.parse(j['date']),
-        status: OrderStatus.values[j['status'] ?? 0], refunded: j['refunded'] ?? false,
+        status: OrderStatus.values[j['status'] ?? 0], refunded: j['refunded'] ?? false, online: j['online'] ?? true, payState: j['payState'] ?? '',
         reviewed: Set<String>.from(j['reviewed'] ?? []),
       );
 }

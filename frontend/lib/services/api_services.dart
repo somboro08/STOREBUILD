@@ -11,7 +11,9 @@ import 'interfaces.dart';
 class ApiException implements Exception {
   final int status;
   final String message;
-  ApiException(this.status, this.message);
+  final String? code;
+  final Map<String, dynamic> data;
+  ApiException(this.status, this.message, {this.code, this.data = const {}});
   @override
   String toString() => message;
 }
@@ -23,13 +25,14 @@ class ApiClient {
 
   Map<String, String> get headers => {'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'};
 
-  Future<Map<String, dynamic>> send(String method, String path, [Map<String, dynamic>? body]) async {
+  Future<Map<String, dynamic>> send(String method, String path, [Map<String, dynamic>? body, Map<String, String>? extraHeaders]) async {
     final req = http.Request(method, Uri.parse('$base$path'))..headers.addAll(headers);
+    if (extraHeaders != null) req.headers.addAll(extraHeaders);
     if (body != null) req.body = jsonEncode(body);
     final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 20)));
     final data = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
     if (res.statusCode >= 300) {
-      throw ApiException(res.statusCode, data is Map && data['message'] != null ? '${data['message']}' : 'Erreur ${res.statusCode}');
+      throw ApiException(res.statusCode, data is Map && data['message'] != null ? '${data['message']}' : 'Erreur ${res.statusCode}', code: data is Map && data['code'] is String ? data['code'] as String : null, data: data is Map ? Map<String, dynamic>.from(data) : {});
     }
     return data is Map<String, dynamic> ? data : {'data': data};
   }

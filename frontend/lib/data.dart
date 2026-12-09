@@ -105,7 +105,7 @@ class Channel {
   String created, name, description, category, zone, phone, preview, time;
   int followers, unread, deliveryFee;
   Color color;
-  bool mine, followed, muted, verified, delivers;
+  bool mine, followed, muted, verified, delivers, payments;
   double storageMo;
   Uint8List? logo;
   String? logoUrl, ownerPhone, role; // role : manager | cashier | stock (membre de l'équipe), null sinon
@@ -129,6 +129,7 @@ class Channel {
     this.muted = false,
     this.storageMo = 0,
     this.verified = false,
+    this.payments = false,
     this.delivers = false,
     this.deliveryFee = 0,
     this.logo,
@@ -146,7 +147,7 @@ class Channel {
         'id': id, 'name': name, 'description': description, 'category': category, 'zone': zone, 'phone': phone,
         'preview': preview, 'time': time, 'created': created, 'followers': followers, 'unread': unread,
         'color': color.value, 'mine': mine, 'followed': followed, 'muted': muted, 'storageMo': storageMo,
-        'verified': verified, 'delivers': delivers, 'deliveryFee': deliveryFee, 'ownerPhone': ownerPhone,
+        'verified': verified, 'payments': payments, 'delivers': delivers, 'deliveryFee': deliveryFee, 'ownerPhone': ownerPhone,
         'logo': io.saveImage('logo_$id', logo), 'logoUrl': logoUrl, 'role': role,
         if (withPosts) 'posts': [for (final p in posts) p.toJson(io)],
       };
@@ -156,7 +157,7 @@ class Channel {
         zone: j['zone'] ?? '', phone: j['phone'] ?? '', preview: j['preview'] ?? '', time: j['time'] ?? '',
         created: j['created'] ?? '', followers: j['followers'] ?? 0, unread: j['unread'] ?? 0,
         color: Color(j['color'] ?? 0xFF455A64), mine: j['mine'] ?? false, followed: j['followed'] ?? true,
-        muted: j['muted'] ?? false, storageMo: (j['storageMo'] ?? 0).toDouble(), verified: j['verified'] ?? false,
+        muted: j['muted'] ?? false, storageMo: (j['storageMo'] ?? 0).toDouble(), verified: j['verified'] ?? false, payments: j['payments'] ?? false,
         delivers: j['delivers'] ?? false, deliveryFee: j['deliveryFee'] ?? 0, ownerPhone: j['ownerPhone'],
         logo: io.loadImage(j['logo']), logoUrl: j['logoUrl'], role: j['role'],
         posts: [for (final p in (j['posts'] as List? ?? [])) Post.fromJson(Map<String, dynamic>.from(p), io)],

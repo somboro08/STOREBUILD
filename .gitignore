@@ -1,8 +1,23 @@
-node_modules
-uploads
-data
+# Secrets et données
 .env
+*.zip
+api/data/
+api/uploads/
+data/
+uploads/
 
-# Flutter / Dart build artifacts
+# Node
+node_modules/
+
+# Flutter / Dart
 .dart_tool/
 build/
+.flutter-plugins
+.flutter-plugins-dependencies
+local.properties
+
+# IDE / système
+.idea/
+*.iml
+.vscode/
+.DS_Store

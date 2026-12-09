@@ -90,4 +90,14 @@ Les drapeaux propres à l'utilisateur (`mine`, `followed`) sont calculés par le
 - `GET /s/:id`, `GET /p/:id` : pages web d'aperçu (Open Graph) des liens partagés ; `/.well-known/assetlinks.json` et `/.well-known/apple-app-site-association` pour les liens universels.
 - Opération `device.register` `{token, platform}` : enregistrement d'un appareil pour les notifications push (envoi à brancher côté serveur, voir `src/push.js`).
 
-L'implémentation de référence se trouve dans `whatstore-api/` (testée par `npm test`).
+L'implémentation de référence se trouve dans `api/` (testée par `npm test`).
+
+
+## Paiement en ligne et caisse marchande (v0.8)
+Le paiement en ligne est **facultatif par boutique** (`channel.payments`). Détails complets : `api/docs/PAYMENTS.md`.
+- **Supprimés** : `POST /payments`, `POST /payments/refund`, opération de synchronisation `payout.request`.
+- **Commande en ligne** : `POST /v1/checkout` (en-tête `Idempotency-Key` obligatoire) puis suivi `GET /v1/payment-intents/:id` toutes les ~3 s ; le serveur crée la commande (statut 5 = en attente de paiement, 6 = paiement échoué, puis 0 = payée). `POST /v1/payment-intents/:id/cancel` pour abandonner.
+- **Commande à régler à la réception** : opération `order.create` (inchangée), commande `online: false`.
+- **Annulation** : opération `order.status` (status 4) ; le serveur restitue le stock et rembourse.
+- **Caisse** : `/v1/merchants/:channelId` (activate, solde, relevé, comptes de retrait, retraits). Le snapshot contient `merchants` (soldes des boutiques du propriétaire) et `payouts`.
+- Les commandes portent `online` et `payState` ; les statuts 5 et 6 ne sont visibles que de l'acheteur.

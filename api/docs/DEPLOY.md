@@ -17,11 +17,9 @@ Attends la propagation (quelques minutes) : `ping api.whatstore.store` doit rép
 ## 2. Préparer le serveur
 ```bash
 ssh root@IP_DU_VPS
-# envoie le dossier du projet (depuis ton ordinateur) :
-#   scp whatstore-api.zip root@IP_DU_VPS:/root/
-apt-get update && apt-get -y install unzip
-mkdir -p /opt && cd /opt && unzip /root/whatstore-api.zip
-cd /opt/whatstore-api
+apt-get update && apt-get -y install git
+git clone https://github.com/somboro08/STOREBUILD.git /opt/whatstore
+cd /opt/whatstore/api
 bash deploy/setup-vps.sh        # Docker, pare-feu (22, 80, 443), fail2ban, mises à jour de sécurité
 ```
 
@@ -52,22 +50,22 @@ Avec `SMS_PROVIDER=console` aucun SMS n'est envoyé : le code s'affiche seulemen
 Pour de vrais SMS : `SMS_PROVIDER=webhook`, `SMS_WEBHOOK_URL` = l'adresse de ton service SMS (il reçoit `{ "to": "...", "message": "..." }` en POST avec `Authorization: Bearer SMS_WEBHOOK_TOKEN`). Adapte `src/sms.js` si ton fournisseur attend un autre format.
 
 ## 6. Brancher l'application Flutter
-Dans `lib/brand.dart` de l'application :
+Dans `frontend/lib/brand.dart` :
 - `apiBaseUrl = 'https://api.whatstore.store'`
 - `demoData = false`
-Puis reconstruis l'application (`flutter build apk --release`).
+Puis reconstruis l'application (`cd frontend && flutter build apk --release`).
 
 ## 7. Sauvegardes (obligatoire)
 ```bash
 crontab -e
 # chaque nuit à 2 h :
-0 2 * * * cd /opt/whatstore-api && ./deploy/backup.sh >> /var/log/whatstore-backup.log 2>&1
+0 2 * * * cd /opt/whatstore/api && ./deploy/backup.sh >> /var/log/whatstore-backup.log 2>&1
 ```
 Les sauvegardes sont dans `/var/backups/whatstore` (14 jours conservés). **Copie-les aussi hors du serveur** (autre machine, stockage objet) : sinon une panne du disque emporte tout.
 Restaurer : `./deploy/restore.sh /var/backups/whatstore/db-AAAAMMJJ-HHMMSS.sql.gz`. **Teste une restauration une fois** avant d'en avoir besoin.
 
 ## 8. Mettre à jour
-Remplace les fichiers du projet (en gardant `.env`), puis `./deploy/update.sh`. Les migrations de base sont appliquées automatiquement et ne détruisent rien.
+`cd /opt/whatstore && git pull`, puis `cd api && ./deploy/update.sh` (le fichier `.env` n'est jamais touché). Les migrations de base sont appliquées automatiquement et ne détruisent rien.
 
 ## 9. Surveillance minimale
 - Un contrôle externe gratuit (UptimeRobot, Better Stack) sur `https://api.whatstore.store/health`.

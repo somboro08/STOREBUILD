@@ -3,6 +3,7 @@ import '../payment.dart';
 import 'api_services.dart';
 import 'catalog_service.dart';
 import 'interfaces.dart';
+import 'pay_api.dart';
 
 export 'catalog_service.dart';
 export 'interfaces.dart';
@@ -14,6 +15,7 @@ class Services {
   static SyncService sync = LocalSyncService();
   static CatalogService catalog = LocalCatalogService();
   static ApiClient? api;
+  static PayApi? pay; // paiement en ligne et caisse (mode API uniquement)
 
   static bool get remote => Brand.apiBaseUrl.isNotEmpty;
 
@@ -26,5 +28,6 @@ class Services {
     sync = ApiSyncService(c);
     catalog = ApiCatalogService(c);
     paymentService = ApiPaymentService(c);
+    pay = PayApi(c);
   }
 }

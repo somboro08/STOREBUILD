@@ -46,6 +46,10 @@ Tableau de bord vendeur > **Magasin physique** (ou « Je travaille dans » pour 
 - **Réservations** (retrait en magasin sous 24 h, stock réservé, expiration automatique) et **alerte « prévenez-moi »** au retour en stock.
 - **Registre partagé** : un code-barres déjà connu d'autres boutiques propose de pré-remplir la fiche (mode API).
 
+## Paiement en ligne facultatif et caisse (v0.8)
+Chaque boutique choisit : vendre comme avant (commande à régler à la réception) ou **activer le paiement en ligne** (Tableau de bord > « Paiement en ligne et caisse »). Une fois activé : encaissement Mobile Money, caisse (disponible / en attente de livraison), comptes de retrait vérifiés, retraits, relevé. Côté client : choix « Payer maintenant » ou « Payer à la réception », écran d'attente de validation sur le téléphone, messages clairs selon la cause d'un échec, reprise sans double paiement après une coupure réseau (clé d'idempotence).
+Nécessite le mode API (`Brand.apiBaseUrl`). Mise en ligne du serveur : `api/docs/DEPLOY.md`.
+
 ## Mode local / mode API
 L'app fonctionne entièrement hors-ligne (sauvegarde sur le téléphone). Pour la brancher à l'API : `Brand.apiBaseUrl` dans `lib/brand.dart`. Voir `docs/API_CONTRACT.md`, `docs/PLATFORM_SETUP.md` (permissions, liens profonds, signature), `docs/STORE_LISTING.md` (fiches des stores).
 Dans le code : `lib/services/` (interfaces + implémentations locales et API), `lib/state.dart` (état, sauvegarde, file de synchronisation).

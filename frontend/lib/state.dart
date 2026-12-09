@@ -625,14 +625,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Order placeOrder({required String ref, required String provider, required String phone, required bool delivery, String address = ''}) {
+  Order placeOrder({required String ref, required String provider, required String phone, required bool delivery, String address = '', bool online = true}) {
     final fees = <String, int>{};
     if (delivery) {
       for (final c in {for (final l in cart) l.channel}) {
         fees[c.id] = c.deliveryFee;
       }
     }
-    final o = Order(ref: ref, lines: List.of(cart), provider: provider, phone: phone, buyerName: user?.name ?? '', address: address, delivery: delivery, fees: fees);
+    final o = Order(ref: ref, lines: List.of(cart), provider: provider, phone: phone, buyerName: user?.name ?? '', address: address, delivery: delivery, fees: fees, online: online, payState: online ? '' : 'pay_on_receipt');
     for (final l in o.lines) {
       final p = l.post;
       if (p.stock != null) {
@@ -643,7 +643,7 @@ class AppState extends ChangeNotifier {
     }
     orders.insert(0, o);
     cart.clear();
-    _notice('Commande ${o.ref} payée', '${fmtInt(o.total)} FCFA via $provider');
+    _notice(online ? 'Commande ${o.ref} payée' : 'Commande ${o.ref} envoyée', online ? '${fmtInt(o.total)} FCFA via $provider' : '${fmtInt(o.total)} FCFA à régler à la réception');
     for (final c in o.channels) {
       if (c.mine) _notice('Nouvelle commande ${o.ref}', '${o.buyerName} · ${fmtInt(o.totalFor(c))} FCFA');
     }
@@ -670,13 +670,31 @@ class AppState extends ChangeNotifier {
         _mirrorPostToItem(p, l.qty, 'retour');
       }
     }
-    _notice('Commande ${o.ref} annulée', 'Remboursement en cours');
+    _notice('Commande ${o.ref} annulée', o.online ? 'Remboursement en cours' : '');
     notifyListeners();
+    if (Services.remote) {
+      // le serveur annule, restitue le stock et rembourse (avec relances si le prestataire est en panne)
+      o.payState = o.online ? 'refund_pending' : o.payState;
+      log('order.status', {'ref': o.ref, 'status': o.status.index});
+      notifyListeners();
+      return;
+    }
     final r = await paymentService.refund(PaymentRequest(o.provider, o.phone, o.total, o.ref));
     o.refunded = r.ok;
     _notice(r.ok ? 'Remboursement effectué' : 'Remboursement en attente', 'Commande ${o.ref} · ${fmtInt(o.total)} FCFA');
     log('order.status', {'ref': o.ref, 'status': o.status.index, 'refunded': o.refunded});
     notifyListeners();
+  }
+
+  /// Après un paiement en ligne réussi : la commande a été créée par le serveur ; on la récupère et on vide le panier.
+  Future<Order?> finishOnlineOrder(String ref) async {
+    await pull();
+    cart.clear();
+    notifyListeners();
+    for (final o in orders) {
+      if (o.ref == ref) return o;
+    }
+    return null;
   }
 
   List<Order> sellerOrders(Channel c) => orders.where((o) => o.lines.any((l) => l.channel == c)).toList();
