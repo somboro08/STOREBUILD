@@ -16,6 +16,19 @@ void toast(BuildContext c, String m) => ScaffoldMessenger.of(c)
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
+/// Formate un montant entier avec des séparateurs de milliers.
+String fmtInt(int value) {
+  final digits = value.abs().toString();
+  final formatted = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) {
+      formatted.write(' ');
+    }
+    formatted.write(digits[i]);
+  }
+  return '${value < 0 ? '-' : ''}$formatted';
+}
+
 Future<bool> confirmDialog(BuildContext c, String title, String body, {String ok = 'Confirmer', bool danger = false}) async {
   final r = await showDialog<bool>(
     context: c,
@@ -46,7 +59,7 @@ Future<void> infoDialog(BuildContext c, String title, String body) => showDialog
 Future<void> shareLink(BuildContext c, String path, {String? message}) async {
   final url = '${Brand.baseUrl}/$path';
   try {
-    await Share.share(message == null ? url : '$message\n$url');
+    await Share.share(message == null ? url : '$message\\n$url');
   } catch (_) {
     await Clipboard.setData(ClipboardData(text: url));
     if (c.mounted) toast(c, 'Lien copié');
