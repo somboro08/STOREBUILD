@@ -40,7 +40,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: martistore-release-apk
+          name: whatstore-release-apk
           path: frontend/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14

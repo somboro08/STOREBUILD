@@ -1,4 +1,4 @@
-package com.martistore.martistore
+package store.whatstore.whatstore
 
 import io.flutter.embedding.android.FlutterActivity
 
